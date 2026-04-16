@@ -28,6 +28,17 @@ public class JavaScriptActionEventArgs : EventArgs
     }
 }
 
+public class SetCookieRequestEventArgs(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false) : EventArgs
+{
+    public string Name { get; private set; } = name;
+    public string Value { get; private set; } = value;
+    public string Domain { get; private set; } = domain;
+    public string Path { get; private set; } = path;
+    public DateTimeOffset? Expires { get; private set; } = expires;
+    public bool IsSecure { get; private set; } = isSecure;
+    public bool IsHttpOnly { get; private set; } = isHttpOnly;
+}
+
 public interface IExtWebView : IView
 {
     event EventHandler<SourceChangedEventArgs>? SourceChanged;
@@ -37,8 +48,10 @@ public interface IExtWebView : IView
     event EventHandler<WebNavigatingEventArgs>? Navigating;
     event EventHandler<WebNavigatedEventArgs>? Navigated;
     event EventHandler<UrlChangedEventArgs>? UrlChanged;
+    event EventHandler<SetCookieRequestEventArgs>? RequestSetCookie;
     
     void Refresh();
+    Task SetCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false);
 
     Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request);
 
@@ -64,6 +77,7 @@ public class ExtWebView : View, IExtWebView
     public event EventHandler<WebNavigatingEventArgs>? Navigating;
     public event EventHandler<WebNavigatedEventArgs>? Navigated;
     public event EventHandler<UrlChangedEventArgs>? UrlChanged;
+    public event EventHandler<SetCookieRequestEventArgs>? RequestSetCookie;
     
     public async Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request)
     {
@@ -79,6 +93,14 @@ public class ExtWebView : View, IExtWebView
         var s = Source;
         Source = null!;
         Source = s;
+    }
+
+    public async Task SetCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false)
+    {
+        await Task.Run(() =>
+        {
+            RequestSetCookie?.Invoke(this, new SetCookieRequestEventArgs(name, value, domain, path, expires, isSecure, isHttpOnly));
+        });
     }
 
     public WebViewSource Source

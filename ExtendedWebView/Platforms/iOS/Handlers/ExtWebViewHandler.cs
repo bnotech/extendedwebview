@@ -104,6 +104,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
 
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
         }
 
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
@@ -115,11 +116,39 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             }, null);
         }
 
+        private void VirtualView_RequestSetCookie(object sender, SetCookieRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var properties = new NSMutableDictionary();
+                properties.SetValueForKey(new NSString(e.Name), NSHttpCookie.KeyName);
+                properties.SetValueForKey(new NSString(e.Value), NSHttpCookie.KeyValue);
+                properties.SetValueForKey(new NSString(e.Domain), NSHttpCookie.KeyDomain);
+                properties.SetValueForKey(new NSString(e.Path), NSHttpCookie.KeyPath);
+                if (e.Expires.HasValue)
+                    properties.SetValueForKey((NSDate)e.Expires.Value.UtcDateTime, NSHttpCookie.KeyExpires);
+                if (e.IsSecure)
+                    properties.SetValueForKey(NSObject.FromObject(true), NSHttpCookie.KeySecure);
+                if (e.IsHttpOnly)
+                    properties.SetValueForKey(NSObject.FromObject(true), new NSString("HttpOnly"));
+
+                var cookie = NSHttpCookie.CookieFromProperties(properties);
+                if (cookie == null) return;
+
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.SetCookie(cookie, null);
+                NSHttpCookieStorage.SharedStorage.SetCookie(cookie);
+            }, null);
+        }
+
         protected override void DisconnectHandler(WKWebView platformView)
         {
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
+            VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
             _observer?.Dispose();
             
             _userController?.RemoveAllUserScripts();

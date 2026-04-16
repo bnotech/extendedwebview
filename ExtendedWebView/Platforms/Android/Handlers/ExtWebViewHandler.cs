@@ -70,6 +70,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
 
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
         }
 
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
@@ -77,11 +78,34 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             _sync?.Post((o) => PlatformView.EvaluateJavascript(e.Script, null), null);
         }
 
+        private void VirtualView_RequestSetCookie(object sender, SetCookieRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                if (cookieManager == null) return;
+
+                var cookieString = $"{e.Name}={e.Value}; Domain={e.Domain}; Path={e.Path}";
+                if (e.Expires.HasValue)
+                    cookieString += $"; Expires={e.Expires.Value.UtcDateTime:R}";
+                if (e.IsSecure)
+                    cookieString += "; Secure";
+                if (e.IsHttpOnly)
+                    cookieString += "; HttpOnly";
+
+                var url = $"https://{e.Domain}{e.Path}";
+                cookieManager.SetCookie(url, cookieString);
+                cookieManager.Flush();
+            }, null);
+        }
+
         protected override void DisconnectHandler(AWebKit.WebView platformView)
         {
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
+            VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
             VirtualView.Cleanup();
 
             _jsBridgeHandler?.Dispose();
