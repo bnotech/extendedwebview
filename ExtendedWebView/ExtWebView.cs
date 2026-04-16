@@ -1,70 +1,33 @@
 ﻿namespace Com.Bnotech.ExtendedWebView;
 
-public class SourceChangedEventArgs(WebViewSource source) : EventArgs
-{
-    public WebViewSource Source
-    {
-        get;
-        private set;
-    } = source;
-}
-
-public class UrlChangedEventArgs(string url) : EventArgs
-{
-    public string Url
-    {
-        get;
-        private set;
-    } = url;
-}
-
-public class JavaScriptActionEventArgs : EventArgs
-{
-    public string Payload { get; private set; }
-
-    public JavaScriptActionEventArgs(string payload)
-    {
-        Payload = payload;
-    }
-}
-
-public interface IExtWebView : IView
-{
-    event EventHandler<SourceChangedEventArgs>? SourceChanged;
-    event EventHandler<JavaScriptActionEventArgs>? JavaScriptAction;
-    event EventHandler<EvaluateJavaScriptAsyncRequest>? RequestEvaluateJavaScript;
-    event EventHandler<WebNavigationEventArgs>? WebViewNavigated;
-    event EventHandler<WebNavigatingEventArgs>? Navigating;
-    event EventHandler<WebNavigatedEventArgs>? Navigated;
-    event EventHandler<UrlChangedEventArgs>? UrlChanged;
-    
-    void Refresh();
-
-    Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request);
-
-    WebViewSource Source { get; set; }
-
-    void Cleanup();
-
-    void InvokeAction(string data);
-
-    void SendWebViewNavigated(WebNavigatingEventArgs e);
-    void SendNavigated(WebNavigatedEventArgs e);
-    void SendNavigating(WebNavigatingEventArgs e);
-    void SendUrlChanged(UrlChangedEventArgs e);
-}
-
-
+/// <summary>
+/// Cross-platform extended WebView control with JavaScript interop, navigation events,
+/// cookie management, and URL change detection. Implements <see cref="IExtWebView"/>.
+/// </summary>
 public class ExtWebView : View, IExtWebView
 {
+    /// <inheritdoc />
     public event EventHandler<SourceChangedEventArgs>? SourceChanged;
+    /// <inheritdoc />
     public event EventHandler<JavaScriptActionEventArgs>? JavaScriptAction;
+    /// <inheritdoc />
     public event EventHandler<EvaluateJavaScriptAsyncRequest>? RequestEvaluateJavaScript;
+    /// <inheritdoc />
     public event EventHandler<WebNavigationEventArgs>? WebViewNavigated;
+    /// <inheritdoc />
     public event EventHandler<WebNavigatingEventArgs>? Navigating;
+    /// <inheritdoc />
     public event EventHandler<WebNavigatedEventArgs>? Navigated;
+    /// <inheritdoc />
     public event EventHandler<UrlChangedEventArgs>? UrlChanged;
+    /// <inheritdoc />
+    public event EventHandler<SetCookieRequestEventArgs>? RequestSetCookie;
+    /// <inheritdoc />
+    public event EventHandler<RemoveCookieRequestEventArgs>? RequestRemoveCookie;
+    /// <inheritdoc />
+    public event EventHandler<RemoveAllCookiesRequestEventArgs>? RequestRemoveAllCookies;
     
+    /// <inheritdoc />
     public async Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request)
     {
         await Task.Run(() =>
@@ -73,6 +36,7 @@ public class ExtWebView : View, IExtWebView
         });
     }
 
+    /// <inheritdoc />
     public void Refresh()
     {
         if (Source == null) return;
@@ -81,12 +45,50 @@ public class ExtWebView : View, IExtWebView
         Source = s;
     }
 
+    /// <inheritdoc />
+    public async Task SetCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false)
+    {
+        await Task.Run(() =>
+        {
+            RequestSetCookie?.Invoke(this, new SetCookieRequestEventArgs(name, value, domain, path, expires, isSecure, isHttpOnly));
+        });
+    }
+
+    /// <inheritdoc />
+    public Task UpdateCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false)
+        => SetCookieAsync(name, value, domain, path, expires, isSecure, isHttpOnly);
+
+    /// <inheritdoc />
+    public async Task RemoveCookieAsync(string name, string domain, string path)
+    {
+        await Task.Run(() =>
+        {
+            RequestRemoveCookie?.Invoke(this, new RemoveCookieRequestEventArgs(name, domain, path));
+        });
+    }
+
+    /// <inheritdoc />
+    public async Task RemoveAllCookiesAsync()
+    {
+        await Task.Run(() =>
+        {
+            RequestRemoveAllCookies?.Invoke(this, new RemoveAllCookiesRequestEventArgs());
+        });
+    }
+
+    /// <summary>
+    /// The web content source (URL or HTML) displayed in the WebView.
+    /// Changes trigger the <see cref="SourceChanged"/> event, which platform handlers use to load content.
+    /// </summary>
     public WebViewSource Source
     {
         get { return (WebViewSource)GetValue(SourceProperty); }
         set { SetValue(SourceProperty, value); }
     }
 
+    /// <summary>
+    /// Bindable property for <see cref="Source"/>. Default value is <c>about:blank</c>.
+    /// </summary>
     public static readonly BindableProperty SourceProperty = BindableProperty.Create(
       propertyName: "Source",
       returnType: typeof(WebViewSource),
@@ -94,6 +96,9 @@ public class ExtWebView : View, IExtWebView
       defaultValue: new UrlWebViewSource() { Url = "about:blank" },
       propertyChanged: OnSourceChanged);
 
+    /// <summary>
+    /// Callback for <see cref="SourceProperty"/> changes. Dispatches the <see cref="SourceChanged"/> event on the UI thread.
+    /// </summary>
     private static void OnSourceChanged(BindableObject bindable, object oldValue, object newValue)
     {
         var view = bindable as ExtWebView;
@@ -104,34 +109,39 @@ public class ExtWebView : View, IExtWebView
         });
     }
 
+    /// <inheritdoc />
     public void Cleanup()
     {
         JavaScriptAction = null;
     }
 
+    /// <inheritdoc />
     public void InvokeAction(string data)
     {
         JavaScriptAction?.Invoke(this, new JavaScriptActionEventArgs(data));
     }
 
+    /// <inheritdoc />
     public void SendWebViewNavigated(WebNavigatingEventArgs e)
     {
         WebViewNavigated?.Invoke(this, e);
     }
 
+    /// <inheritdoc />
     public void SendNavigated(WebNavigatedEventArgs e)
     {
         Navigated?.Invoke(this, e);
     }
 
+    /// <inheritdoc />
     public void SendNavigating(WebNavigatingEventArgs e)
     {
         Navigating?.Invoke(this, e);
     }
 
+    /// <inheritdoc />
     public void SendUrlChanged(UrlChangedEventArgs e)
     {
         UrlChanged?.Invoke(this, e);
     }
 }
-

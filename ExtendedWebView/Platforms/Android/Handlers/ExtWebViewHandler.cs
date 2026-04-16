@@ -10,10 +10,16 @@ using Microsoft.Maui.Handlers;
 using Android.OS;
 
 namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
+
+    /// <summary>
+    /// Android platform handler for <see cref="IExtWebView"/>. Uses <see cref="AWebKit.WebView"/>
+    /// with a JavaScript bridge, cookie management, multi-window support, and URL change detection.
+    /// </summary>
     public class ExtWebViewHandler : ViewHandler<IExtWebView, AWebKit.WebView>
     {
         public static PropertyMapper<IExtWebView, ExtWebViewHandler> ExtWebViewMapper = new PropertyMapper<IExtWebView, ExtWebViewHandler>(ViewHandler.ViewMapper);
 
+        /// <summary>JavaScript function injected into every page to enable the JS → C# bridge.</summary>
         const string JavascriptFunction = "function invokeCSharpAction(data){jsBridge.invokeAction(data);}";
 
         private JSBridge? _jsBridgeHandler;
@@ -24,11 +30,16 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             _sync = SynchronizationContext.Current;
         }
 
+        /// <summary>Handles source changes by loading the new content into the native WebView.</summary>
         private void VirtualView_SourceChanged(object sender, SourceChangedEventArgs e)
         {
             LoadSource(e.Source, PlatformView);
         }
 
+        /// <summary>
+        /// Creates the native Android WebView with JavaScript enabled, DOM storage,
+        /// JS bridge interface, multi-window chrome client, third-party cookies, and debug settings.
+        /// </summary>
         protected override AWebKit.WebView CreatePlatformView()
         {
             _sync = _sync ?? SynchronizationContext.Current;
@@ -59,6 +70,9 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             return webView;
         }
 
+        /// <summary>
+        /// Subscribes to all virtual view events and loads the initial source if set.
+        /// </summary>
         protected override void ConnectHandler(AWebKit.WebView platformView)
         {
             base.ConnectHandler(platformView);
@@ -70,24 +84,84 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
 
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
         }
 
+        /// <summary>Evaluates JavaScript on the native WebView via the UI synchronization context.</summary>
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
         {
             _sync?.Post((o) => PlatformView.EvaluateJavascript(e.Script, null), null);
         }
 
+        /// <summary>Sets a cookie using Android's <see cref="AWebKit.CookieManager"/> and flushes to persistent storage.</summary>
+        private void VirtualView_RequestSetCookie(object sender, SetCookieRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                if (cookieManager == null) return;
+
+                var cookieString = $"{e.Name}={e.Value}; Domain={e.Domain}; Path={e.Path}";
+                if (e.Expires.HasValue)
+                    cookieString += $"; Expires={e.Expires.Value.UtcDateTime:R}";
+                if (e.IsSecure)
+                    cookieString += "; Secure";
+                if (e.IsHttpOnly)
+                    cookieString += "; HttpOnly";
+
+                var url = $"https://{e.Domain}{e.Path}";
+                cookieManager.SetCookie(url, cookieString);
+                cookieManager.Flush();
+            }, null);
+        }
+
+        /// <summary>Removes a cookie by setting it with a past expiration date via <see cref="AWebKit.CookieManager"/>.</summary>
+        private void VirtualView_RequestRemoveCookie(object sender, RemoveCookieRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                if (cookieManager == null) return;
+
+                var url = $"https://{e.Domain}{e.Path}";
+                var cookieString = $"{e.Name}=; Domain={e.Domain}; Path={e.Path}; Expires={DateTime.UtcNow.AddDays(-1):R}";
+                cookieManager.SetCookie(url, cookieString);
+                cookieManager.Flush();
+            }, null);
+        }
+
+        /// <summary>Removes all cookies via <see cref="AWebKit.CookieManager.RemoveAllCookies"/>.</summary>
+        private void VirtualView_RequestRemoveAllCookies(object sender, RemoveAllCookiesRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                cookieManager?.RemoveAllCookies(null);
+                cookieManager?.Flush();
+            }, null);
+        }
+
+        /// <summary>
+        /// Unsubscribes all events, cleans up the JS bridge, and disposes native resources.
+        /// </summary>
         protected override void DisconnectHandler(AWebKit.WebView platformView)
         {
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
+            VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
             VirtualView.Cleanup();
 
             _jsBridgeHandler?.Dispose();
             _jsBridgeHandler = null;
         }
 
+        /// <summary>Loads a <see cref="WebViewSource"/> (URL or HTML) into the native WebView.</summary>
         private static void LoadSource(WebViewSource source, AWebKit.WebView control)
         {
             try
@@ -105,6 +179,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
         }
     }
 
+    /// <summary>
+    /// Custom <see cref="AWebKit.WebViewClient"/> that injects the JS bridge function on every page start
+    /// and detects URL changes via <see cref="DoUpdateVisitedHistory"/>.
+    /// </summary>
     public class JavascriptWebViewClient : AWebKit.WebViewClient
     {
         private readonly string _javascript;
@@ -116,12 +194,14 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             _virtualView = virtualView;
         }
 
+        /// <summary>Injects the JavaScript bridge function when a page starts loading.</summary>
         public override void OnPageStarted(AWebKit.WebView? view, string? url, Bitmap? favicon)
         {
             base.OnPageStarted(view, url, favicon);
             view?.EvaluateJavascript(_javascript, null);
         }
 
+        /// <summary>Detects URL changes (including SPA/PWA navigation) and notifies the virtual view.</summary>
         public override void DoUpdateVisitedHistory(AWebKit.WebView? view, string? url, bool isReload)
         {
             base.DoUpdateVisitedHistory(view, url, isReload);
@@ -132,6 +212,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
         }
     }
 
+    /// <summary>
+    /// Android JavaScript bridge exposed as <c>jsBridge</c> to web content.
+    /// Uses <see cref="WeakReference{T}"/> to the handler to avoid preventing GC.
+    /// </summary>
     public class JSBridge : Java.Lang.Object
     {
         readonly WeakReference<ExtWebViewHandler> _extWebViewRenderer;
@@ -141,6 +225,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             _extWebViewRenderer = new WeakReference<ExtWebViewHandler>(hybridRenderer);
         }
 
+        /// <summary>Called from JavaScript via <c>jsBridge.invokeAction(data)</c>. Routes to <see cref="IExtWebView.InvokeAction"/>.</summary>
         [AWebKit.JavascriptInterface]
         [Export("invokeAction")]
         public void InvokeAction(string data)
@@ -152,10 +237,15 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
         }
     }
 
+    /// <summary>
+    /// Chrome client that supports multi-window/popup requests by rendering a child WebView
+    /// inside an <see cref="AApp.AlertDialog"/>.
+    /// </summary>
     public class MultiWindowWebChromeClient : AWebKit.WebChromeClient
     {
         private AApp.AlertDialog? _dialog;
 
+        /// <summary>Creates a new WebView for popup windows and displays it in a dialog.</summary>
         public override bool OnCreateWindow(AWebKit.WebView view, bool isDialog, bool isUserGesture, AOS.Message resultMsg)
         {
             var newWebView = new AWebKit.WebView(view.Context);
@@ -176,6 +266,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             return true;
         }
 
+        /// <summary>Destroys the popup WebView and dismisses the dialog.</summary>
         public override void OnCloseWindow(AWebKit.WebView window)
         {
             window.Destroy();

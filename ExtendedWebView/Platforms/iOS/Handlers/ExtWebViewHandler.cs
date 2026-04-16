@@ -11,10 +11,17 @@ using UIKit;
 using ObjCRuntime;
 
 namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
+
+    /// <summary>
+    /// iOS platform handler for <see cref="IExtWebView"/>. Uses <see cref="WKWebView"/>
+    /// with a JavaScript bridge via <see cref="IWKScriptMessageHandler"/>, cookie management,
+    /// KVO-based URL change detection, and a navigation delegate for cookie syncing and keep-alive.
+    /// </summary>
     public class ExtWebViewHandler : ViewHandler<IExtWebView, WKWebView>
     {
         public static PropertyMapper<IExtWebView, ExtWebViewHandler> ExtWebViewMapper = new PropertyMapper<IExtWebView, ExtWebViewHandler>(ViewHandler.ViewMapper);
 
+        /// <summary>JavaScript function injected at document end to enable the JS → C# bridge via WKScriptMessageHandler.</summary>
         const string JavaScriptFunction = "function invokeCSharpAction(data){window.webkit.messageHandlers.invokeAction.postMessage(data);}";
 
         private WKUserContentController? _userController;
@@ -28,6 +35,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             _sync = SynchronizationContext.Current;
         }
 
+        /// <summary>
+        /// Handles source changes with deduplication — skips reload if the new source
+        /// is identical to the current one (compares HTML content or URL string).
+        /// </summary>
         private void VirtualView_SourceChanged(object sender, SourceChangedEventArgs e)
         {
             var source = e.Source;
@@ -46,6 +57,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             LoadSource(e.Source, PlatformView);
         }
 
+        /// <summary>
+        /// Creates the native WKWebView with user content controller, JS bridge script,
+        /// JavaScript preferences (iOS 14+ vs legacy), and cookie acceptance policy.
+        /// </summary>
         protected override WKWebView CreatePlatformView()
         {
             _sync = _sync ?? SynchronizationContext.Current;
@@ -79,6 +94,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             return webView;
         }
 
+        /// <summary>
+        /// Sets up the navigation delegate, KVO observer for URL changes,
+        /// loads initial source, and subscribes to all virtual view events.
+        /// </summary>
         protected override void ConnectHandler(WKWebView platformView)
         {
             base.ConnectHandler(platformView);
@@ -104,8 +123,12 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
 
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
         }
 
+        /// <summary>Evaluates JavaScript on the native WKWebView via the UI synchronization context.</summary>
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
         {
             if (_sync == null) return;
@@ -115,11 +138,97 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             }, null);
         }
 
+        /// <summary>
+        /// Sets a cookie using <see cref="NSHttpCookie"/> properties and adds it to both
+        /// the WKWebView's <see cref="WKHttpCookieStore"/> and <see cref="NSHttpCookieStorage.SharedStorage"/>.
+        /// </summary>
+        private void VirtualView_RequestSetCookie(object sender, SetCookieRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var properties = new NSMutableDictionary();
+                properties.SetValueForKey(new NSString(e.Name), NSHttpCookie.KeyName);
+                properties.SetValueForKey(new NSString(e.Value), NSHttpCookie.KeyValue);
+                properties.SetValueForKey(new NSString(e.Domain), NSHttpCookie.KeyDomain);
+                properties.SetValueForKey(new NSString(e.Path), NSHttpCookie.KeyPath);
+                if (e.Expires.HasValue)
+                    properties.SetValueForKey((NSDate)e.Expires.Value.UtcDateTime, NSHttpCookie.KeyExpires);
+                if (e.IsSecure)
+                    properties.SetValueForKey(NSObject.FromObject(true), NSHttpCookie.KeySecure);
+                if (e.IsHttpOnly)
+                    properties.SetValueForKey(NSObject.FromObject(true), new NSString("HttpOnly"));
+
+                var cookie = NSHttpCookie.CookieFromProperties(properties);
+                if (cookie == null) return;
+
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.SetCookie(cookie, null);
+                NSHttpCookieStorage.SharedStorage.SetCookie(cookie);
+            }, null);
+        }
+
+        /// <summary>
+        /// Removes a specific cookie by matching name, domain, and path from both
+        /// <see cref="WKHttpCookieStore"/> and <see cref="NSHttpCookieStorage.SharedStorage"/>.
+        /// </summary>
+        private void VirtualView_RequestRemoveCookie(object sender, RemoveCookieRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.GetAllCookies(cookies =>
+                {
+                    foreach (var cookie in cookies)
+                    {
+                        if (cookie.Name == e.Name && cookie.Domain == e.Domain && cookie.Path == e.Path)
+                        {
+                            cookieStore.DeleteCookie(cookie, null);
+                            NSHttpCookieStorage.SharedStorage.DeleteCookie(cookie);
+                        }
+                    }
+                });
+            }, null);
+        }
+
+        /// <summary>
+        /// Removes all cookies from both <see cref="WKHttpCookieStore"/> and <see cref="NSHttpCookieStorage.SharedStorage"/>.
+        /// </summary>
+        private void VirtualView_RequestRemoveAllCookies(object sender, RemoveAllCookiesRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.GetAllCookies(cookies =>
+                {
+                    foreach (var cookie in cookies)
+                    {
+                        cookieStore.DeleteCookie(cookie, null);
+                    }
+                });
+
+                foreach (var cookie in NSHttpCookieStorage.SharedStorage.Cookies ?? [])
+                {
+                    NSHttpCookieStorage.SharedStorage.DeleteCookie(cookie);
+                }
+            }, null);
+        }
+
+        /// <summary>
+        /// Unsubscribes all events, disposes the KVO observer, removes user scripts
+        /// and script message handlers, and cleans up the JS bridge.
+        /// </summary>
         protected override void DisconnectHandler(WKWebView platformView)
         {
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
+            VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
+            VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
             _observer?.Dispose();
             
             _userController?.RemoveAllUserScripts();
@@ -130,6 +239,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         }
 
 
+        /// <summary>Loads a <see cref="WebViewSource"/> (URL or HTML) into the native WKWebView.</summary>
         private static void LoadSource(WebViewSource source, WKWebView control)
         {
             if (source is HtmlWebViewSource html)
@@ -147,6 +257,11 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
 
     }
 
+    /// <summary>
+    /// iOS JavaScript bridge implementing <see cref="IWKScriptMessageHandler"/>.
+    /// Receives messages from web content via <c>window.webkit.messageHandlers.invokeAction.postMessage(data)</c>.
+    /// Uses <see cref="WeakReference{T}"/> to the handler to avoid preventing GC.
+    /// </summary>
     public class JSBridge : NSObject, IWKScriptMessageHandler
     {
         readonly WeakReference<ExtWebViewHandler> _extWebViewRenderer;
@@ -156,6 +271,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             _extWebViewRenderer = new WeakReference<ExtWebViewHandler>(hybridRenderer);
         }
 
+        /// <summary>Called by WebKit when JavaScript posts a message to the <c>invokeAction</c> handler.</summary>
         public void DidReceiveScriptMessage(WKUserContentController userContentController, WKScriptMessage message)
         {
             if (_extWebViewRenderer.TryGetTarget(out var hybridRenderer))
@@ -165,6 +281,11 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         }
     }
 
+    /// <summary>
+    /// WKWebView navigation delegate that handles cookie syncing between <see cref="WKHttpCookieStore"/>
+    /// and <see cref="NSHttpCookieStorage.SharedStorage"/>, fires navigation events, and runs a
+    /// keep-alive timer (<c>EvaluateJavaScript("1+1;")</c> every 500ms) after each navigation.
+    /// </summary>
     public class NavigationDelegate : WKNavigationDelegate
     {
         NSMutableArray multiCookieArr = new NSMutableArray();
@@ -178,6 +299,10 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             VirtualView = virtualView;
         }
 
+        /// <summary>
+        /// Called when navigation completes. Fires navigated events and starts a keep-alive
+        /// timer that periodically evaluates a no-op JavaScript expression.
+        /// </summary>
         public override void DidFinishNavigation(WKWebView webView, WKNavigation navigation)
         {
             System.Diagnostics.Debug.WriteLine("DidFinishNavigation: " + webView?.Url?.ToString());
@@ -193,18 +318,24 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             });
         }
 
+        /// <summary>Fires the <see cref="IExtWebView.Navigating"/> event when provisional navigation starts.</summary>
         public override void DidStartProvisionalNavigation(WKWebView webView, WKNavigation navigation)
         {
             VirtualView.SendNavigating(new WebNavigatingEventArgs(WebNavigationEvent.NewPage, VirtualView.Source,
                 webView?.Url?.ToString()));
         }
 
+        /// <summary>Logs provisional navigation failures for debugging.</summary>
         public override void DidFailProvisionalNavigation(WKWebView webView, WKNavigation navigation, NSError error)
         {
             System.Diagnostics.Debug.WriteLine(
                 $"{error.Code} {error.Domain} {error.HelpAnchor} {error.LocalizedFailureReason}");
         }
 
+        /// <summary>
+        /// Syncs cookies from <see cref="WKHttpCookieStore"/> to <see cref="NSHttpCookieStorage.SharedStorage"/>
+        /// on every navigation response (iOS 12+), or parses response headers for older versions.
+        /// </summary>
         [Foundation.Export("webView:decidePolicyForNavigationResponse:decisionHandler:")]
         public override void DecidePolicy(WKWebView webView, WKNavigationResponse navigationResponse,
             [BlockProxy(typeof(Action))] Action<WKNavigationResponsePolicy> decisionHandler)
