@@ -71,6 +71,8 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
             VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
         }
 
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
@@ -99,6 +101,30 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             }, null);
         }
 
+        private void VirtualView_RequestRemoveCookie(object sender, RemoveCookieRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                if (cookieManager == null) return;
+
+                var url = $"https://{e.Domain}{e.Path}";
+                var cookieString = $"{e.Name}=; Domain={e.Domain}; Path={e.Path}; Expires={DateTime.UtcNow.AddDays(-1):R}";
+                cookieManager.SetCookie(url, cookieString);
+                cookieManager.Flush();
+            }, null);
+        }
+
+        private void VirtualView_RequestRemoveAllCookies(object sender, RemoveAllCookiesRequestEventArgs e)
+        {
+            _sync?.Post((o) =>
+            {
+                var cookieManager = AWebKit.CookieManager.Instance;
+                cookieManager?.RemoveAllCookies(null);
+                cookieManager?.Flush();
+            }, null);
+        }
+
         protected override void DisconnectHandler(AWebKit.WebView platformView)
         {
             base.DisconnectHandler(platformView);
@@ -106,6 +132,8 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
             VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
             VirtualView.Cleanup();
 
             _jsBridgeHandler?.Dispose();

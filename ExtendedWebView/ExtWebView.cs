@@ -1,73 +1,5 @@
 ﻿namespace Com.Bnotech.ExtendedWebView;
 
-public class SourceChangedEventArgs(WebViewSource source) : EventArgs
-{
-    public WebViewSource Source
-    {
-        get;
-        private set;
-    } = source;
-}
-
-public class UrlChangedEventArgs(string url) : EventArgs
-{
-    public string Url
-    {
-        get;
-        private set;
-    } = url;
-}
-
-public class JavaScriptActionEventArgs : EventArgs
-{
-    public string Payload { get; private set; }
-
-    public JavaScriptActionEventArgs(string payload)
-    {
-        Payload = payload;
-    }
-}
-
-public class SetCookieRequestEventArgs(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false) : EventArgs
-{
-    public string Name { get; private set; } = name;
-    public string Value { get; private set; } = value;
-    public string Domain { get; private set; } = domain;
-    public string Path { get; private set; } = path;
-    public DateTimeOffset? Expires { get; private set; } = expires;
-    public bool IsSecure { get; private set; } = isSecure;
-    public bool IsHttpOnly { get; private set; } = isHttpOnly;
-}
-
-public interface IExtWebView : IView
-{
-    event EventHandler<SourceChangedEventArgs>? SourceChanged;
-    event EventHandler<JavaScriptActionEventArgs>? JavaScriptAction;
-    event EventHandler<EvaluateJavaScriptAsyncRequest>? RequestEvaluateJavaScript;
-    event EventHandler<WebNavigationEventArgs>? WebViewNavigated;
-    event EventHandler<WebNavigatingEventArgs>? Navigating;
-    event EventHandler<WebNavigatedEventArgs>? Navigated;
-    event EventHandler<UrlChangedEventArgs>? UrlChanged;
-    event EventHandler<SetCookieRequestEventArgs>? RequestSetCookie;
-    
-    void Refresh();
-    Task SetCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false);
-
-    Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request);
-
-    WebViewSource Source { get; set; }
-
-    void Cleanup();
-
-    void InvokeAction(string data);
-
-    void SendWebViewNavigated(WebNavigatingEventArgs e);
-    void SendNavigated(WebNavigatedEventArgs e);
-    void SendNavigating(WebNavigatingEventArgs e);
-    void SendUrlChanged(UrlChangedEventArgs e);
-}
-
-
 public class ExtWebView : View, IExtWebView
 {
     public event EventHandler<SourceChangedEventArgs>? SourceChanged;
@@ -78,6 +10,8 @@ public class ExtWebView : View, IExtWebView
     public event EventHandler<WebNavigatedEventArgs>? Navigated;
     public event EventHandler<UrlChangedEventArgs>? UrlChanged;
     public event EventHandler<SetCookieRequestEventArgs>? RequestSetCookie;
+    public event EventHandler<RemoveCookieRequestEventArgs>? RequestRemoveCookie;
+    public event EventHandler<RemoveAllCookiesRequestEventArgs>? RequestRemoveAllCookies;
     
     public async Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request)
     {
@@ -100,6 +34,25 @@ public class ExtWebView : View, IExtWebView
         await Task.Run(() =>
         {
             RequestSetCookie?.Invoke(this, new SetCookieRequestEventArgs(name, value, domain, path, expires, isSecure, isHttpOnly));
+        });
+    }
+
+    public Task UpdateCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false)
+        => SetCookieAsync(name, value, domain, path, expires, isSecure, isHttpOnly);
+
+    public async Task RemoveCookieAsync(string name, string domain, string path)
+    {
+        await Task.Run(() =>
+        {
+            RequestRemoveCookie?.Invoke(this, new RemoveCookieRequestEventArgs(name, domain, path));
+        });
+    }
+
+    public async Task RemoveAllCookiesAsync()
+    {
+        await Task.Run(() =>
+        {
+            RequestRemoveAllCookies?.Invoke(this, new RemoveAllCookiesRequestEventArgs());
         });
     }
 
@@ -156,4 +109,3 @@ public class ExtWebView : View, IExtWebView
         UrlChanged?.Invoke(this, e);
     }
 }
-

@@ -105,6 +105,8 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             VirtualView.SourceChanged += VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript += VirtualView_RequestEvaluateJavaScript!;
             VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
         }
 
         private void VirtualView_RequestEvaluateJavaScript(object sender, EvaluateJavaScriptAsyncRequest e)
@@ -142,6 +144,47 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             }, null);
         }
 
+        private void VirtualView_RequestRemoveCookie(object sender, RemoveCookieRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.GetAllCookies(cookies =>
+                {
+                    foreach (var cookie in cookies)
+                    {
+                        if (cookie.Name == e.Name && cookie.Domain == e.Domain && cookie.Path == e.Path)
+                        {
+                            cookieStore.DeleteCookie(cookie, null);
+                            NSHttpCookieStorage.SharedStorage.DeleteCookie(cookie);
+                        }
+                    }
+                });
+            }, null);
+        }
+
+        private void VirtualView_RequestRemoveAllCookies(object sender, RemoveAllCookiesRequestEventArgs e)
+        {
+            if (_sync == null) return;
+            _sync.Post((o) =>
+            {
+                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
+                cookieStore.GetAllCookies(cookies =>
+                {
+                    foreach (var cookie in cookies)
+                    {
+                        cookieStore.DeleteCookie(cookie, null);
+                    }
+                });
+
+                foreach (var cookie in NSHttpCookieStorage.SharedStorage.Cookies ?? [])
+                {
+                    NSHttpCookieStorage.SharedStorage.DeleteCookie(cookie);
+                }
+            }, null);
+        }
+
         protected override void DisconnectHandler(WKWebView platformView)
         {
             base.DisconnectHandler(platformView);
@@ -149,6 +192,8 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
             VirtualView.RequestEvaluateJavaScript -= VirtualView_RequestEvaluateJavaScript!;
             VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
+            VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
+            VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
             _observer?.Dispose();
             
             _userController?.RemoveAllUserScripts();
