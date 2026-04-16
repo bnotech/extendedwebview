@@ -1,5 +1,9 @@
 namespace Com.Bnotech.ExtendedWebView;
 
+/// <summary>
+/// Event data for <see cref="IExtWebView.RequestSetCookie"/>. Contains all properties
+/// needed to create a cookie on the platform WebView's cookie store.
+/// </summary>
 public class SetCookieRequestEventArgs(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false) : EventArgs
 {
     public string Name { get; private set; } = name;
@@ -10,4 +14,3 @@ public class SetCookieRequestEventArgs(string name, string value, string domain,
     public bool IsSecure { get; private set; } = isSecure;
     public bool IsHttpOnly { get; private set; } = isHttpOnly;
 }
-

@@ -1,5 +1,8 @@
 namespace Com.Bnotech.ExtendedWebView;
 
+/// <summary>
+/// Event data for <see cref="IExtWebView.SourceChanged"/>. Contains the new <see cref="WebViewSource"/>.
+/// </summary>
 public class SourceChangedEventArgs(WebViewSource source) : EventArgs
 {
     public WebViewSource Source
@@ -8,4 +11,3 @@ public class SourceChangedEventArgs(WebViewSource source) : EventArgs
         private set;
     } = source;
 }
-
