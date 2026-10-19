@@ -4,5 +4,7 @@ namespace Com.Bnotech.ExtendedWebView;
 /// Event data for <see cref="IExtWebView.RequestRemoveAllCookies"/>. Signals the platform handler
 /// to remove all cookies from both the WebView cookie store and shared storage.
 /// </summary>
-public class RemoveAllCookiesRequestEventArgs : EventArgs;
-
+public class RemoveAllCookiesRequestEventArgs : EventArgs
+{
+    internal Task Completion { get; set; } = Task.CompletedTask;
+}

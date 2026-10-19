@@ -26,7 +26,23 @@ public class ExtWebView : View, IExtWebView
     public event EventHandler<RemoveCookieRequestEventArgs>? RequestRemoveCookie;
     /// <inheritdoc />
     public event EventHandler<RemoveAllCookiesRequestEventArgs>? RequestRemoveAllCookies;
-    
+    /// <inheritdoc />
+    public event EventHandler? RequestGoBack;
+
+    /// <inheritdoc />
+    public bool CanGoBack => (Handler as INativeWebViewHistory)?.CanGoBack ?? false;
+
+    /// <inheritdoc />
+    public int HistoryPosition => (Handler as INativeWebViewHistory)?.HistoryPosition ?? -1;
+
+    /// <inheritdoc />
+    public void GoBack()
+    {
+        var handler = RequestGoBack
+            ?? throw new InvalidOperationException("Back navigation requires a connected WebView handler.");
+        handler.Invoke(this, EventArgs.Empty);
+    }
+
     /// <inheritdoc />
     public async Task EvaluateJavaScriptAsync(EvaluateJavaScriptAsyncRequest request)
     {
@@ -48,10 +64,11 @@ public class ExtWebView : View, IExtWebView
     /// <inheritdoc />
     public async Task SetCookieAsync(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false)
     {
-        await Task.Run(() =>
-        {
-            RequestSetCookie?.Invoke(this, new SetCookieRequestEventArgs(name, value, domain, path, expires, isSecure, isHttpOnly));
-        });
+        var handler = RequestSetCookie
+            ?? throw new InvalidOperationException("Setting cookies requires a connected WebView handler.");
+        var request = new SetCookieRequestEventArgs(name, value, domain, path, expires, isSecure, isHttpOnly);
+        handler.Invoke(this, request);
+        await request.Completion;
     }
 
     /// <inheritdoc />
@@ -70,10 +87,11 @@ public class ExtWebView : View, IExtWebView
     /// <inheritdoc />
     public async Task RemoveAllCookiesAsync()
     {
-        await Task.Run(() =>
-        {
-            RequestRemoveAllCookies?.Invoke(this, new RemoveAllCookiesRequestEventArgs());
-        });
+        var handler = RequestRemoveAllCookies
+            ?? throw new InvalidOperationException("Removing cookies requires a connected WebView handler.");
+        var request = new RemoveAllCookiesRequestEventArgs();
+        handler.Invoke(this, request);
+        await request.Completion;
     }
 
     /// <summary>

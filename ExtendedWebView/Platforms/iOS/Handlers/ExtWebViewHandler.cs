@@ -17,8 +17,15 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
     /// with a JavaScript bridge via <see cref="IWKScriptMessageHandler"/>, cookie management,
     /// KVO-based URL change detection, and a navigation delegate for cookie syncing and keep-alive.
     /// </summary>
-    public class ExtWebViewHandler : ViewHandler<IExtWebView, WKWebView>
+    public class ExtWebViewHandler : ViewHandler<IExtWebView, WKWebView>, INativeWebViewHistory
     {
+        bool INativeWebViewHistory.CanGoBack => PlatformView?.CanGoBack ?? false;
+
+        int INativeWebViewHistory.HistoryPosition =>
+            PlatformView?.BackForwardList.CurrentItem == null
+                ? -1
+                : PlatformView.BackForwardList.BackList.Length;
+
         public static PropertyMapper<IExtWebView, ExtWebViewHandler> ExtWebViewMapper = new PropertyMapper<IExtWebView, ExtWebViewHandler>(ViewHandler.ViewMapper);
 
         /// <summary>JavaScript function injected at document end to enable the JS → C# bridge via WKScriptMessageHandler.</summary>
@@ -126,6 +133,19 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
             VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
             VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
+            VirtualView.RequestGoBack += VirtualView_RequestGoBack!;
+        }
+
+        private void VirtualView_RequestGoBack(object? sender, EventArgs e)
+        {
+            var sync = _sync
+                ?? throw new InvalidOperationException("Back navigation requires a UI synchronization context.");
+            var webView = PlatformView;
+            sync.Post(_ =>
+            {
+                if (webView.CanGoBack)
+                    webView.GoBack();
+            }, null);
         }
 
         /// <summary>Evaluates JavaScript on the native WKWebView via the UI synchronization context.</summary>
@@ -144,10 +164,9 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         /// </summary>
         private void VirtualView_RequestSetCookie(object sender, SetCookieRequestEventArgs e)
         {
-            if (_sync == null) return;
-            _sync.Post((o) =>
+            e.Completion = ExecuteCookieOperationAsync(async cookieStore =>
             {
-                var properties = new NSMutableDictionary();
+                using var properties = new NSMutableDictionary();
                 properties.SetValueForKey(new NSString(e.Name), NSHttpCookie.KeyName);
                 properties.SetValueForKey(new NSString(e.Value), NSHttpCookie.KeyValue);
                 properties.SetValueForKey(new NSString(e.Domain), NSHttpCookie.KeyDomain);
@@ -159,13 +178,12 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
                 if (e.IsHttpOnly)
                     properties.SetValueForKey(NSObject.FromObject(true), new NSString("HttpOnly"));
 
-                var cookie = NSHttpCookie.CookieFromProperties(properties);
-                if (cookie == null) return;
+                using var cookie = NSHttpCookie.CookieFromProperties(properties)
+                    ?? throw new ArgumentException("The supplied properties do not define a valid native cookie.");
 
-                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
-                cookieStore.SetCookie(cookie, null);
+                await cookieStore.SetCookieAsync(cookie);
                 NSHttpCookieStorage.SharedStorage.SetCookie(cookie);
-            }, null);
+            });
         }
 
         /// <summary>
@@ -197,23 +215,38 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         /// </summary>
         private void VirtualView_RequestRemoveAllCookies(object sender, RemoveAllCookiesRequestEventArgs e)
         {
-            if (_sync == null) return;
-            _sync.Post((o) =>
+            e.Completion = ExecuteCookieOperationAsync(async cookieStore =>
             {
-                var cookieStore = PlatformView.Configuration.WebsiteDataStore.HttpCookieStore;
-                cookieStore.GetAllCookies(cookies =>
-                {
-                    foreach (var cookie in cookies)
-                    {
-                        cookieStore.DeleteCookie(cookie, null);
-                    }
-                });
+                var cookies = await cookieStore.GetAllCookiesAsync();
+                await Task.WhenAll(cookies.Select(cookie => cookieStore.DeleteCookieAsync(cookie)));
 
                 foreach (var cookie in NSHttpCookieStorage.SharedStorage.Cookies ?? [])
                 {
                     NSHttpCookieStorage.SharedStorage.DeleteCookie(cookie);
                 }
+            });
+        }
+
+        private Task ExecuteCookieOperationAsync(Func<WKHttpCookieStore, Task> operation)
+        {
+            var sync = _sync
+                ?? throw new InvalidOperationException("Cookie operations require a UI synchronization context.");
+            var webView = PlatformView;
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            sync.Post(async _ =>
+            {
+                try
+                {
+                    await operation(webView.Configuration.WebsiteDataStore.HttpCookieStore);
+                    completion.SetResult();
+                }
+                catch (Exception exception)
+                {
+                    // Propagate failures from the posted callback to the awaiting caller.
+                    completion.SetException(exception);
+                }
             }, null);
+            return completion.Task;
         }
 
         /// <summary>
@@ -229,6 +262,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
             VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
             VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
+            VirtualView.RequestGoBack -= VirtualView_RequestGoBack!;
             _observer?.Dispose();
             
             _userController?.RemoveAllUserScripts();
@@ -373,4 +407,3 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
             decisionHandler(WKNavigationResponsePolicy.Allow);
         }
     }
-

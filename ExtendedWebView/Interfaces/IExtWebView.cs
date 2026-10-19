@@ -27,11 +27,33 @@ public interface IExtWebView : IView
     event EventHandler<RemoveCookieRequestEventArgs>? RequestRemoveCookie;
     /// <summary>Raised to request removal of all cookies. Handled by platform handlers.</summary>
     event EventHandler<RemoveAllCookiesRequestEventArgs>? RequestRemoveAllCookies;
-    
+    /// <summary>Raised to request native back navigation. Handled by platform handlers.</summary>
+    event EventHandler? RequestGoBack;
+
+    /// <summary>Whether the native WebView can navigate back. Read on the UI thread.</summary>
+    bool CanGoBack { get; }
+
+    /// <summary>
+    /// Gets the zero-based position in the native back/forward list, or -1 when no native
+    /// history entry is available. Read on the UI thread after navigation completes.
+    /// This is not a persistent entry identifier; it may change when native history is pruned or replaced.
+    /// </summary>
+    int HistoryPosition { get; }
+
+    /// <summary>
+    /// Requests native back navigation if possible. Does not await navigation completion;
+    /// read history in <see cref="Navigated"/>. Must be called on the UI thread with a connected handler.
+    /// </summary>
+    void GoBack();
+
     /// <summary>Forces a reload of the current <see cref="Source"/> by resetting and re-applying it.</summary>
     void Refresh();
 
-    /// <summary>Sets a cookie in the platform WebView's cookie store.</summary>
+    /// <summary>
+    /// Sets a cookie in the platform WebView's cookie store. On iOS, completes only after
+    /// the native WKHttpCookieStore completion callback and the shared storage update.
+    /// Requires a connected handler.
+    /// </summary>
     /// <param name="name">Cookie name.</param>
     /// <param name="value">Cookie value.</param>
     /// <param name="domain">Cookie domain (e.g., <c>.example.com</c>).</param>
@@ -47,7 +69,10 @@ public interface IExtWebView : IView
     /// <summary>Removes a specific cookie identified by name, domain, and path.</summary>
     Task RemoveCookieAsync(string name, string domain, string path);
 
-    /// <summary>Removes all cookies from the platform WebView's cookie store.</summary>
+    /// <summary>
+    /// Removes all cookies from the platform WebView's cookie store. On iOS, completes only
+    /// after all native deletion callbacks and shared storage deletion. Requires a connected handler.
+    /// </summary>
     Task RemoveAllCookiesAsync();
 
     /// <summary>Evaluates a JavaScript expression in the WebView.</summary>

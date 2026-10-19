@@ -15,8 +15,19 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
     /// Android platform handler for <see cref="IExtWebView"/>. Uses <see cref="AWebKit.WebView"/>
     /// with a JavaScript bridge, cookie management, multi-window support, and URL change detection.
     /// </summary>
-    public class ExtWebViewHandler : ViewHandler<IExtWebView, AWebKit.WebView>
+    public class ExtWebViewHandler : ViewHandler<IExtWebView, AWebKit.WebView>, INativeWebViewHistory
     {
+        bool INativeWebViewHistory.CanGoBack => PlatformView?.CanGoBack() ?? false;
+
+        int INativeWebViewHistory.HistoryPosition
+        {
+            get
+            {
+                using var history = PlatformView?.CopyBackForwardList();
+                return history?.CurrentIndex ?? -1;
+            }
+        }
+
         public static PropertyMapper<IExtWebView, ExtWebViewHandler> ExtWebViewMapper = new PropertyMapper<IExtWebView, ExtWebViewHandler>(ViewHandler.ViewMapper);
 
         /// <summary>JavaScript function injected into every page to enable the JS → C# bridge.</summary>
@@ -87,6 +98,19 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             VirtualView.RequestSetCookie += VirtualView_RequestSetCookie!;
             VirtualView.RequestRemoveCookie += VirtualView_RequestRemoveCookie!;
             VirtualView.RequestRemoveAllCookies += VirtualView_RequestRemoveAllCookies!;
+            VirtualView.RequestGoBack += VirtualView_RequestGoBack!;
+        }
+
+        private void VirtualView_RequestGoBack(object? sender, EventArgs e)
+        {
+            var sync = _sync
+                ?? throw new InvalidOperationException("Back navigation requires a UI synchronization context.");
+            var webView = PlatformView;
+            sync.Post(_ =>
+            {
+                if (webView.CanGoBack())
+                    webView.GoBack();
+            }, null);
         }
 
         /// <summary>Evaluates JavaScript on the native WebView via the UI synchronization context.</summary>
@@ -155,6 +179,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
             VirtualView.RequestSetCookie -= VirtualView_RequestSetCookie!;
             VirtualView.RequestRemoveCookie -= VirtualView_RequestRemoveCookie!;
             VirtualView.RequestRemoveAllCookies -= VirtualView_RequestRemoveAllCookies!;
+            VirtualView.RequestGoBack -= VirtualView_RequestGoBack!;
             VirtualView.Cleanup();
 
             _jsBridgeHandler?.Dispose();

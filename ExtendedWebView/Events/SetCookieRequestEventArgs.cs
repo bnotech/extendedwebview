@@ -6,6 +6,8 @@ namespace Com.Bnotech.ExtendedWebView;
 /// </summary>
 public class SetCookieRequestEventArgs(string name, string value, string domain, string path, DateTimeOffset? expires = null, bool isSecure = false, bool isHttpOnly = false) : EventArgs
 {
+    internal Task Completion { get; set; } = Task.CompletedTask;
+
     public string Name { get; private set; } = name;
     public string Value { get; private set; } = value;
     public string Domain { get; private set; } = domain;

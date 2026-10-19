@@ -18,7 +18,7 @@
 
         <!-- NuGet configuration -->
         <PackageId>Com.Bnotech.ExtendedWebView</PackageId>
-        <Version>1.1.0</Version>
+        <Version>1.3.0</Version>
         <Authors>bnoffer</Authors>
         <Owners>bnotech</Owners>
         <Company>BNO Technology Solutions e.K.</Company>
