@@ -12,7 +12,7 @@ A .NET MAUI class library providing an enhanced WebView control with JavaScript 
 - URL change detection for SPAs and PWAs via `UrlChanged` (addresses [dotnet/maui#19232](https://github.com/dotnet/maui/issues/19232))
 - Cookie management: `SetCookieAsync`, `UpdateCookieAsync`, `RemoveCookieAsync`, `RemoveAllCookiesAsync`
 - Native back navigation: `CanGoBack`, `GoBack()`, `HistoryPosition`
-- Multi-window / popup support on Android
+- Multi-window / popup support on Android and iOS
 - Force reload via `Refresh()`
 
 ## Supported Platforms
@@ -169,6 +169,62 @@ webView.Source = new UrlWebViewSource { Url = loginUrl };
 The iOS data store is shared: removing all cookies also affects other WebViews using
 the default store. The new completion guarantee applies to the two methods above
 on iOS, not to `RemoveCookieAsync` or Android cookie operations.
+
+### New Windows and Checkout Popups
+
+User-initiated `window.open(...)` and `target="_blank"` requests open a separate
+native WebView: a dialog on Android and an overlay with an **X** button on iOS.
+For example, a checkout's payment button may open a bank's verification page this
+way, or submit a POST form with `target="_blank"`. Ordinary links and redirects
+without a new-window target continue to use the existing window. Not every payment
+provider opens a popup; some use redirects, iframes, or a separate app instead.
+
+HTTP(S) links and redirects inside a popup stay in the child WebView, including
+navigation to another domain where platform policy permits it. Opening and closing
+the popup does not replace or reload the checkout. On iOS, WebKit receives the child
+created with its supplied configuration and loads the original request itself,
+preserving POST bodies. Standard browser opener rules still apply: `noopener`,
+`noreferrer`, and browser defaults for `target="_blank"` can make `window.opener`
+unavailable. The library does not override these protections.
+
+Close a popup with **X** or the page's `window.close()`; Android also supports dialog
+dismissal with the system back button. Nested popups are supported. Closing a parent
+popup closes its children, and disconnecting the handler releases all open popups.
+Cookies use the native shared store, subject to platform cookie policies. Popups
+receive no injected `invokeCSharpAction` function or native C# message handler on
+either platform. The main control's JavaScript API, history properties, and
+navigation/URL events continue to refer only to the main WebView. Normal web
+communication between windows remains subject to browser origin and opener rules.
+
+Closing a popup is **not** a payment-success signal. The checkout and payment
+provider must determine the outcome through their normal verified flow; the library
+does not mark a payment successful or automatically reload the checkout.
+
+Native popup-blocking defaults remain in place: scripts opening windows without a
+user gesture are not automatically allowed. iOS popups use a fresh content controller
+without the app bridge and do not enforce the main WebView's app-bound-domain
+restriction, allowing external payment-provider domains. The main WebView's
+restriction remains unchanged; any return URL loaded in the main window must still
+satisfy its policy. TLS, transport security, and other platform restrictions remain
+in effect. iOS displays the current host and main-document navigation failures in
+the popup. This support does not add handling for external-app URL schemes.
+
+Device acceptance is still required for each payment provider on Android and iOS:
+
+| Scenario | Expected result |
+|----------|-----------------|
+| Tap a `target="_blank"` link or a button calling `window.open` | A visible child opens; the checkout remains unchanged underneath |
+| Open a POST form with `target="_blank"` | The child receives the submitted data |
+| Follow a cross-domain HTTP(S) link and redirect in the child | Content remains in the child, subject to platform domain policy |
+| Open an external payment domain on iOS with app-bound domains configured for checkout | The popup can navigate externally; the main window's policy is unchanged |
+| Navigate to an unreachable URL or a site with an invalid certificate | The failure is visible; certificate errors are not bypassed |
+| Check `invokeCSharpAction` and the native bridge in the popup | No library bridge is installed |
+| Close via X or `window.close()` (also Android system back) | The child disappears and the original checkout state is retained |
+| Open nested or successive popups | Each has working close handling; closing a parent releases its children |
+| Leave the host page while a popup is open | No popup or dialog remains after handler disconnection |
+| Close or cancel verification without completing payment | The library does not report payment success |
+
+These are acceptance criteria, not a claim of device/provider verification.
 
 ### Native History and Application-Owned Boundaries
 

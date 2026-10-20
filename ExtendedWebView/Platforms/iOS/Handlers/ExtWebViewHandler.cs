@@ -36,6 +36,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         static SynchronizationContext? _sync;
         private WebViewSource? _currentSource;
         private IDisposable? _observer;
+        private MultiWindowUIDelegate? _uiDelegate;
         
         public ExtWebViewHandler() : base(ExtWebViewMapper)
         {
@@ -102,12 +103,14 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         }
 
         /// <summary>
-        /// Sets up the navigation delegate, KVO observer for URL changes,
+        /// Sets up the popup UI delegate, navigation delegate, KVO observer for URL changes,
         /// loads initial source, and subscribes to all virtual view events.
         /// </summary>
         protected override void ConnectHandler(WKWebView platformView)
         {
             base.ConnectHandler(platformView);
+            _uiDelegate = new MultiWindowUIDelegate();
+            platformView.UIDelegate = _uiDelegate;
             PlatformView.NavigationDelegate = new NavigationDelegate(VirtualView);
             _observer = PlatformView.AddObserver(new Foundation.NSString("URL"), Foundation.NSKeyValueObservingOptions.OldNew, (o) =>
             {
@@ -250,11 +253,16 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.iOS.Handlers;
         }
 
         /// <summary>
-        /// Unsubscribes all events, disposes the KVO observer, removes user scripts
+        /// Closes popup windows, unsubscribes all events, disposes the KVO observer, removes user scripts
         /// and script message handlers, and cleans up the JS bridge.
         /// </summary>
         protected override void DisconnectHandler(WKWebView platformView)
         {
+            _uiDelegate?.CloseAllWindows();
+            platformView.WeakUIDelegate = null;
+            _uiDelegate?.Dispose();
+            _uiDelegate = null;
+
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;

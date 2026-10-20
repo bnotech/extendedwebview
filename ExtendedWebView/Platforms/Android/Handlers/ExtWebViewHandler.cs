@@ -34,6 +34,7 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
         const string JavascriptFunction = "function invokeCSharpAction(data){jsBridge.invokeAction(data);}";
 
         private JSBridge? _jsBridgeHandler;
+        private MultiWindowWebChromeClient? _webChromeClient;
         static SynchronizationContext? _sync;
 
         public ExtWebViewHandler() : base(ExtWebViewMapper)
@@ -60,9 +61,11 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
 
             webView.Settings.JavaScriptEnabled = true;
             webView.Settings.DomStorageEnabled = true;
+            webView.Settings.SetSupportMultipleWindows(true);
 
             webView.SetWebViewClient(new JavascriptWebViewClient($"javascript: {JavascriptFunction}", VirtualView));
-            webView.SetWebChromeClient(new MultiWindowWebChromeClient()); // Multi-Window Unterstützung
+            _webChromeClient = new MultiWindowWebChromeClient();
+            webView.SetWebChromeClient(_webChromeClient);
             webView.AddJavascriptInterface(_jsBridgeHandler, "jsBridge");
 
             if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
@@ -172,6 +175,11 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
         /// </summary>
         protected override void DisconnectHandler(AWebKit.WebView platformView)
         {
+            _webChromeClient?.CloseAllWindows();
+            platformView.SetWebChromeClient(null);
+            _webChromeClient?.Dispose();
+            _webChromeClient = null;
+
             base.DisconnectHandler(platformView);
 
             VirtualView.SourceChanged -= VirtualView_SourceChanged!;
@@ -268,34 +276,97 @@ namespace Com.Bnotech.ExtendedWebView.Platforms.Android.Handlers;
     /// </summary>
     public class MultiWindowWebChromeClient : AWebKit.WebChromeClient
     {
-        private AApp.AlertDialog? _dialog;
+        private readonly Dictionary<AWebKit.WebView, PopupWindow> _windows = new();
 
         /// <summary>Creates a new WebView for popup windows and displays it in a dialog.</summary>
-        public override bool OnCreateWindow(AWebKit.WebView view, bool isDialog, bool isUserGesture, AOS.Message resultMsg)
+        public override bool OnCreateWindow(AWebKit.WebView? view, bool isDialog, bool isUserGesture, AOS.Message? resultMsg)
         {
-            var newWebView = new AWebKit.WebView(view.Context);
+            ArgumentNullException.ThrowIfNull(view);
+            if (resultMsg?.Obj is not AWebKit.WebView.WebViewTransport transport)
+                throw new InvalidOperationException("A popup request requires a WebView transport.");
+            var context = view.Context
+                ?? throw new InvalidOperationException("A popup request requires an Android context.");
+
+            var newWebView = new AWebKit.WebView(context);
+            newWebView.LayoutParameters = new global::Android.Views.ViewGroup.LayoutParams(
+                global::Android.Views.ViewGroup.LayoutParams.MatchParent,
+                global::Android.Views.ViewGroup.LayoutParams.MatchParent);
             newWebView.Settings.JavaScriptEnabled = true;
             newWebView.Settings.DomStorageEnabled = true;
+            newWebView.Settings.SetSupportMultipleWindows(true);
             newWebView.SetWebChromeClient(this);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.M)
+                AWebKit.CookieManager.Instance?.SetAcceptThirdPartyCookies(newWebView, true);
 
-            var transport = (AWebKit.WebView.WebViewTransport)resultMsg.Obj;
+            using var builder = new AApp.AlertDialog.Builder(context);
+            builder.SetTitle("New window");
+            builder.SetView(newWebView);
+            builder.SetPositiveButton("X", (sender, args) => CloseWindow(newWebView));
+            var dialog = builder.Create()
+                ?? throw new InvalidOperationException("Could not create a popup dialog.");
+            var client = new PopupWebViewClient(dialog);
+            newWebView.SetWebViewClient(client);
+            EventHandler dismissed = (sender, args) => CloseWindow(newWebView);
+            dialog.DismissEvent += dismissed;
+            _windows.Add(newWebView, new PopupWindow(view, dialog, client, dismissed));
+            dialog.Show();
+            dialog.Window?.SetLayout(
+                global::Android.Views.ViewGroup.LayoutParams.MatchParent,
+                global::Android.Views.ViewGroup.LayoutParams.MatchParent);
+
             transport.WebView = newWebView;
             resultMsg.SendToTarget();
-
-            _dialog = new AApp.AlertDialog.Builder(view.Context)
-                .SetView(newWebView)
-                .SetPositiveButton("X", (sender, args) => newWebView.Destroy())
-                .Create();
-            _dialog.Show();
-
             return true;
         }
 
         /// <summary>Destroys the popup WebView and dismisses the dialog.</summary>
-        public override void OnCloseWindow(AWebKit.WebView window)
+        public override void OnCloseWindow(AWebKit.WebView? window)
         {
+            ArgumentNullException.ThrowIfNull(window);
+            CloseWindow(window);
+        }
+
+        /// <summary>Closes and releases all popup windows owned by this client.</summary>
+        internal void CloseAllWindows()
+        {
+            while (_windows.Count > 0)
+                CloseWindow(_windows.Keys.First());
+        }
+
+        private void CloseWindow(AWebKit.WebView window)
+        {
+            if (!_windows.Remove(window, out var popup))
+                return;
+
+            foreach (var child in _windows.Where(entry => entry.Value.Parent == window).Select(entry => entry.Key).ToArray())
+                CloseWindow(child);
+
+            popup.Dialog.DismissEvent -= popup.Dismissed;
+            popup.Dialog.Dismiss();
+            window.StopLoading();
+            window.SetWebChromeClient(null);
+            if (window.Parent is global::Android.Views.ViewGroup parent)
+                parent.RemoveView(window);
             window.Destroy();
-            _dialog?.Dismiss();
-            _dialog = null;
+            window.Dispose();
+            popup.Client.Dispose();
+            popup.Dialog.Dispose();
+        }
+
+        private sealed record PopupWindow(
+            AWebKit.WebView Parent,
+            AApp.AlertDialog Dialog,
+            AWebKit.WebViewClient Client,
+            EventHandler Dismissed);
+
+        private sealed class PopupWebViewClient(AApp.AlertDialog dialog) : AWebKit.WebViewClient
+        {
+            /// <summary>Displays the current host without exposing query strings or payment tokens.</summary>
+            public override void DoUpdateVisitedHistory(AWebKit.WebView? view, string? url, bool isReload)
+            {
+                base.DoUpdateVisitedHistory(view, url, isReload);
+                dialog.SetTitle(Uri.TryCreate(url, UriKind.Absolute, out var address) &&
+                    !string.IsNullOrEmpty(address.Host) ? address.Host : "New window");
+            }
         }
     }
